@@ -6,6 +6,12 @@
 
 LOGIN is Argo's: GARMINTOKENS in the environment (the repository secret) or the local
 .garmin_tokens/ folder that `python -m atlas.login` leaves behind. No password anywhere.
+The tokens are a short-lived access token and a refresh token. garminconnect swaps them for new
+ones as they age, but only in memory: the folder is rewritten by the library, the secret is not.
+So the Action sets GARMINTOKENS_OUT, every run writes the refreshed tokens there, and the
+workflow puts them back into the secret. A secret that is never updated dies with its refresh
+token (the first one, from the 21/09/2026 login, stopped working ten weeks later). When Garmin
+refuses the login anyway, the run stops with one line saying to run `python -m atlas.login` again.
 
 WHAT IS FETCHED. The summary from Garmin's own list (distance, ascent, duration, heart rate,
 speed, cadence, calories, training effect) and, for every activity, its TCX -- the timeline of
@@ -18,6 +24,7 @@ WINDOW. From the later of HISTORY_START and the day before the newest stored act
 """
 import argparse
 import datetime as dt
+import json
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -36,23 +43,54 @@ def log(msg: str) -> None:
     print(f"[{dt.datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
+def login_refused(err: Exception) -> None:
+    """Garmin no longer accepts the stored tokens: one clear line, not a traceback."""
+    msg = (f"Garmin refused the saved login ({err}). Run `python -m atlas.login` on the PC to log in "
+           "again: it resets the GARMINTOKENS secret and starts a sync.")
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::error title=Garmin login expired::{msg}", flush=True)
+        sys.exit(1)
+    sys.exit(msg)
+
+
 def login():
     try:
-        from garminconnect import Garmin
+        from garminconnect import Garmin, GarminConnectAuthenticationError
     except ImportError:
         sys.exit("garminconnect is not installed:  pip install garminconnect")
     tokens = os.environ.get("GARMINTOKENS")
     if tokens and len(tokens) > 512:
-        api = Garmin()
-        api.login(tokens)
-        log("logged in from GARMINTOKENS")
-        return api
-    if TOKEN_DIR.exists():
-        api = Garmin()
-        api.login(str(TOKEN_DIR))
-        log(f"logged in from {TOKEN_DIR.name}/")
-        return api
-    sys.exit("no Garmin tokens: run `python -m atlas.login` once, or set GARMINTOKENS")
+        source, where = tokens, "GARMINTOKENS"
+    elif TOKEN_DIR.exists():
+        source, where = str(TOKEN_DIR), f"{TOKEN_DIR.name}/"
+    else:
+        sys.exit("no Garmin tokens: run `python -m atlas.login` once, or set GARMINTOKENS")
+    api = Garmin()
+    try:
+        api.login(source)
+    except GarminConnectAuthenticationError as e:
+        login_refused(e)
+    log(f"logged in from {where}")
+    return api
+
+
+def save_tokens(api) -> None:
+    """Write the tokens as they are now to GARMINTOKENS_OUT, for the workflow to put back into
+    the secret. Nothing is written if they did not change or are incomplete."""
+    out = os.environ.get("GARMINTOKENS_OUT")
+    if not out:
+        return
+    now = api.client.dumps()
+    try:
+        d = json.loads(now)
+    except ValueError:
+        return
+    if now == os.environ.get("GARMINTOKENS") or not (d.get("di_token") and d.get("di_refresh_token")):
+        return
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(now)
+    log("Garmin refreshed the login; new tokens written for the secret")
 
 
 def summary_row(a: dict) -> dict:
@@ -146,6 +184,13 @@ def window_start(since: str | None) -> dt.date:
 def run(since: str | None = None, dry_run: bool = False) -> int:
     start, end = window_start(since), today_uk()
     api = login()
+    try:
+        return fetch(api, start, end, dry_run)
+    finally:
+        save_tokens(api)        # even after a failure part-way: the refresh may already have happened
+
+
+def fetch(api, start: dt.date, end: dt.date, dry_run: bool) -> int:
     log(f"asking Garmin for activities {start} .. {end}")
     listed = api.get_activities_by_date(str(start), str(end)) or []
     have = store.activity_ids()

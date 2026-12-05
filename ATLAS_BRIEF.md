@@ -118,6 +118,18 @@ month away) shows only the newest three, and the rest are marked seen and sit in
 that each message lives on its activity's sheet, in **Records → Frontiers moved** (newest first,
 following the sport chips), and as a 🏆 on the activity's card and Log row.
 
+## The login that stopped (05/12/2026)
+
+The sync failed from 03/12 with `token rejected (HTTP 401)`. The `GARMINTOKENS` secret still held
+the tokens from the 21/09 login: garminconnect refreshed them in memory on every run, but nothing
+wrote them back, so every run started again from the original refresh token until Garmin stopped
+accepting it, ten weeks later. "The tokens last about a year" was true of the old garth tokens,
+not of these. Now each run writes the refreshed tokens to `GARMINTOKENS_OUT` and the workflow puts
+them back into the secret with `ATLAS_SECRETS_TOKEN` (a fine-grained token that can only write this
+repo's secrets). An actions cache would not need that token, but the repo is public and a fork's
+pull request can read the cache. A refused login now ends the run with one line,
+"Garmin login expired", saying to run `python -m atlas.login`.
+
 ## Not built, deliberately
 
 - **Heart-rate zones and training load.** They need Joe's max HR / thresholds (his to give) and
