@@ -19,10 +19,32 @@ python -m atlas.login
 
 It asks for the email and password of the account his watch syncs to (and an MFA code if there
 is one), stores the tokens as the `GARMINTOKENS` secret, starts the first sync on GitHub and
-fetches his activities here too. The tokens last about a year; when the *sync* Action starts
-failing to log in, run it again.
+fetches his activities here too.
 
 Then `https://<you>.github.io/atlas/` on his phone → *Add to Home Screen*.
+
+### Keeping the login alive
+
+The secret holds Garmin's tokens, and Garmin hands out fresh ones as they age. Each sync run puts
+the fresh ones back into `GARMINTOKENS`. That needs one more secret, because the Action's own token
+cannot write secrets. Without it, the first login stopped working after ten weeks.
+
+1. GitHub → Settings → Developer settings → Fine-grained personal access tokens → *Generate new
+   token*. Name it `atlas secrets`, choose the longest expiry offered, *Only select repositories* →
+   `atlas`, and under *Repository permissions* set **Secrets** to *Read and write*. Nothing else.
+2. Store it in the repo (paste the token when asked):
+
+   ```bash
+   gh secret set ATLAS_SECRETS_TOKEN -R LoneWonderer1976/atlas
+   ```
+
+When something goes wrong, the *sync* run says which:
+
+- **Garmin login expired**: Garmin refused the tokens (a password change, say). Run
+  `python -m atlas.login` again.
+- **Garmin login not saved** (a warning): `ATLAS_SECRETS_TOKEN` is missing.
+- the *save the refreshed Garmin login* step fails: `ATLAS_SECRETS_TOKEN` has expired. Make a new
+  one as above.
 
 ## What is on the page
 

@@ -10,8 +10,10 @@ Asks for the account's email and password (and the MFA code if the account has o
   3. fetches everything since HISTORY_START locally as well, so `python -m atlas.stats --print`
      shows the numbers straight away.
 
-Ben types the credentials; nothing stores them. The tokens last about a year -- when the Action
-starts failing with an authentication error, run this again.
+Ben types the credentials; nothing stores them. The Action keeps the secret's tokens fresh as
+Garmin refreshes them (if ATLAS_SECRETS_TOKEN is set -- README, "Keeping the login alive"). If
+Garmin still refuses them (a password change, or the secret was never updated), the sync run
+fails with "Garmin login expired": run this again.
 """
 import getpass
 import os

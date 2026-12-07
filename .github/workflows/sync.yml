@@ -10,12 +10,14 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt
       - name: sync from Garmin
-        env: { GARMINTOKENS: "${{ secrets.GARMINTOKENS }}" }
+        env:
+          GARMINTOKENS: "${{ secrets.GARMINTOKENS }}"
+          GARMINTOKENS_OUT: "${{ runner.temp }}/garmintokens.json"   # outside the checkout: never committed
         run: python -m atlas.sync
       - name: score and build the page
         run: python -m atlas.stats --print
@@ -26,3 +28,20 @@ jobs:
           git add data docs
           git diff --cached --quiet && echo "nothing new" || git commit -m "sync $(date -u +'%Y-%m-%d %H:%M')" -q
           git push
+      # Garmin hands out new tokens as the old ones age; put them back so the secret never goes stale.
+      # Runs last and even after a failed step, so a refresh is kept and a problem here never holds up the page.
+      # GITHUB_TOKEN cannot write secrets, so this needs ATLAS_SECRETS_TOKEN (see README, "Keeping the login alive").
+      - name: save the refreshed Garmin login
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: "${{ secrets.ATLAS_SECRETS_TOKEN }}"
+          TOKENS: "${{ runner.temp }}/garmintokens.json"
+        run: |
+          if [ ! -s "$TOKENS" ]; then echo "login unchanged"; exit 0; fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning title=Garmin login not saved::Garmin refreshed the login but ATLAS_SECRETS_TOKEN is not set, so GARMINTOKENS was not updated and will eventually stop working. See README, Keeping the login alive."
+            exit 0
+          fi
+          gh secret set GARMINTOKENS -R "$GITHUB_REPOSITORY" < "$TOKENS"
+          rm -f "$TOKENS"
+          echo "GARMINTOKENS updated"
